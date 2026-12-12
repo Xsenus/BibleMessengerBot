@@ -44,15 +44,20 @@ async def load(connection: Any) -> dict[str, Policy]:
             proxies[row['id']] = Route(f"proxy:{row['id']}", row['name'], secrets_box.decrypt(row['url_enc']))
         except (ValueError, RuntimeError):
             LOGGER.error('Proxy %s skipped: secret cannot be decrypted', row['id'])
-    policies = {}
-    for policy in await connection.fetch('SELECT * FROM net_policies'):
-        routes: list[Route] = []
-        for item in await connection.fetch('SELECT proxy_id FROM net_routes WHERE service=$1 AND is_enabled ORDER BY position,id', policy['service']):
-            route = DIRECT if item['proxy_id'] is None else proxies.get(item['proxy_id'])
-            if route is not None:
-                routes.append(route)
-        policies[policy['service']] = Policy(policy['strategy'], policy['attempts'], routes or [DIRECT])
-    return policies
+    policies = await connection.fetch('SELECT service,strategy,attempts FROM net_policies')
+    if not policies:
+        return {}
+    by_service: dict[str, list[Route]] = {}
+    for item in await connection.fetch(
+        'SELECT service,proxy_id FROM net_routes WHERE is_enabled ORDER BY service,position,id'
+    ):
+        route = DIRECT if item['proxy_id'] is None else proxies.get(item['proxy_id'])
+        if route is not None:
+            by_service.setdefault(item['service'], []).append(route)
+    return {
+        row['service']: Policy(row['strategy'], row['attempts'], by_service.get(row['service'], [DIRECT]))
+        for row in policies
+    }
 
 
 async def refresh(connection: Any) -> None:

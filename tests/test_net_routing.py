@@ -7,7 +7,7 @@ from aiogram.exceptions import TelegramNetworkError
 
 from app.net.router import DIRECT, OPEN_AFTER, Policy, Route, Router
 from app.net.services import service_for_host
-from app.net.store import build_url, parse_proxy_url
+from app.net.store import build_url, load, parse_proxy_url
 from app.net.telegram import RoutedSession
 from app.net.transport import SmartTransport
 
@@ -336,3 +336,27 @@ async def test_telegram_payload_error_is_not_replayed():
         assert fakes['proxy:1'].calls == 0
     finally:
         await session.close()
+
+
+async def test_load_groups_active_routes_in_constant_queries(monkeypatch):
+    from app.services import secrets_box
+
+    monkeypatch.setenv('SECRETS_KEY', 'synthetic-' * 4)
+    queries = []
+
+    class Database:
+        async def fetch(self, query, *args):
+            queries.append(query)
+            if 'net_proxies' in query:
+                return [dict(id=1, name='A', url_enc=secrets_box.encrypt('https://test.invalid:1234'))]
+            if 'net_policies' in query:
+                return [dict(service=str(i), strategy='auto', attempts=2) for i in range(20)]
+            assert 'net_routes' in query and not args
+            return [dict(service='0', proxy_id=1), dict(service='0', proxy_id=None),
+                    dict(service='1', proxy_id=999), dict(service='2', proxy_id=1)]
+
+    policies = await load(Database())
+    assert len(queries) == 3 and len(policies) == 20
+    assert [route.key for route in policies['0'].routes] == ['proxy:1', 'direct']
+    assert policies['1'].routes == policies['19'].routes == [DIRECT]
+    assert policies['2'].routes == policies['0'].routes[:1]

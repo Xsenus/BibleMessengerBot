@@ -31,20 +31,15 @@ warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
 module = [
-    "app.bootstrap",
     "app.bot.donations",
     "app.bot.dispatch",
     "app.bot.handlers",
-    "app.catalog.multisource.licenses",
     "app.catalog.multisource.parsers",
     "app.catalog.multisource.runner",
     "app.catalog.multisource.sources",
     "app.donations_admin",
-    "app.maxbot.bridge",
     "app.maxbot.transport",
-    "app.services.devotionals",
     "app.services.illustrations",
-    "app.services.verification",
 ]
 ignore_errors = true
 

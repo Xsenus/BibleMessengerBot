@@ -13,6 +13,7 @@ from app.net import store
 from app.net.router import STRATEGIES
 from app.net.services import SERVICES, telegram_proxy_url
 from app.services import secrets_box
+from app.web.common import need_secrets
 
 
 class ProxyIn(BaseModel):
@@ -62,13 +63,6 @@ def build_router(auth: Callable[..., None], pool_factory: Callable[[], Awaitable
             yield conn
 
     Conn = Depends(connection)
-
-    def need_secrets() -> None:
-        """Адреса прокси (с логином и паролем) хранятся зашифрованными."""
-        try:
-            secrets_box.encrypt('probe')
-        except RuntimeError:
-            raise HTTPException(409, 'secrets_key_missing') from None
 
     def proxy_url(payload: ProxyIn) -> str:
         """Адрес прокси из `url` или из частей; неверный формат — 422."""
@@ -129,15 +123,7 @@ def build_router(auth: Callable[..., None], pool_factory: Callable[[], Awaitable
             services.append(dict(key=key, label=label, target=target, strategy=policy['strategy'] if policy else 'failover',
                                  attempts=policy['attempts'] if policy else 3, configured=policy is not None,
                                  routes=items or [dict(proxy_id=None, name='Напрямую', enabled=True, health=health.get((key, 'direct')))]))
-        return dict(services=services, proxies=[public(p) for p in proxies.values()], strategies=list(STRATEGIES), secrets_ready=_ready())
-
-    def _ready() -> bool:
-        """Есть ли ключ шифрования для хранения адресов прокси."""
-        try:
-            secrets_box.encrypt('probe')
-            return True
-        except RuntimeError:
-            return False
+        return dict(services=services, proxies=[public(p) for p in proxies.values()], strategies=list(STRATEGIES), secrets_ready=secrets_box.configured())
 
     @router.post('/proxies', status_code=201)
     async def add_proxy(payload: ProxyIn, conn: Any = Conn) -> dict:

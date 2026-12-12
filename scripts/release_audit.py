@@ -24,8 +24,33 @@ TOKEN = re.compile(r'\b\d{6,14}:[A-Za-z0-9_-]{30,}\b')
 
 def project_files() -> list[Path]:
     """Список файлов проекта для проверки (без рабочих каталогов, кэшей и байт-кода)."""
-    return sorted(p for p in ROOT.rglob('*') if p.is_file()
-                  and not set(p.relative_to(ROOT).parts).intersection(EXCLUDED))
+    files = []
+    for directory, dirs, names in os.walk(ROOT):
+        parent = Path(directory)
+        dirs[:] = [d for d in dirs if d not in EXCLUDED]
+        for name in dirs.copy():
+            path = parent / name
+            if path.is_symlink() or path.is_junction():
+                dirs.remove(name)
+                files.append(path)
+        files.extend(parent / n for n in names if n not in EXCLUDED)
+    return sorted(files)
+
+
+def private_path(path: Path) -> bool:
+    """Обнаружить ссылку или локальный файл окружения до чтения его содержимого."""
+    return path.is_symlink() or path.is_junction() or path.name == '.env' or (
+        path.name.startswith('.env.') and path.name != '.env.example'
+    )
+
+
+def bash_path() -> str:
+    """Выбрать Git Bash в Windows до поиска в PATH, чтобы subprocess не запускал WSL из System32."""
+    if os.name == 'nt':
+        git_bash = Path(os.environ.get('PROGRAMFILES', 'C:/Program Files')) / 'Git/bin/bash.exe'
+        if git_bash.is_file():
+            return str(git_bash)
+    return shutil.which('bash') or 'bash'
 
 
 def command(name: str, args: list[str]) -> dict[str,Any]:
@@ -33,7 +58,7 @@ def command(name: str, args: list[str]) -> dict[str,Any]:
     try:
         result = subprocess.run(args,cwd=ROOT,text=True,encoding='utf-8',errors='replace',stdout=subprocess.PIPE,
                                 env={**os.environ, 'PYTHONUTF8': '1'},
-                                stderr=subprocess.STDOUT,timeout=180,check=False)
+                                stderr=subprocess.STDOUT,timeout=3600 if name == 'TESTS' else 180,check=False)
         code,output = result.returncode,result.stdout
     except (OSError,subprocess.TimeoutExpired) as exc:
         code,output = 127,repr(exc)
@@ -46,37 +71,50 @@ def command(name: str, args: list[str]) -> dict[str,Any]:
 def main() -> int:
     """Запустить офлайн-проверки (компиляция, тесты, синтаксис скриптов, разбор JSON/YAML, поиск токенов) и сохранить отчёт; код возврата 0, если ошибок нет."""
     EVIDENCE.mkdir(parents=True,exist_ok=True)
+    junit = EVIDENCE / 'TESTS.xml'
+    junit.unlink(missing_ok=True)
     checks = [command('COMPILE',[sys.executable,'-m','compileall','-q','app','tests','scripts']),
               command('TESTS',[sys.executable,'-m','pytest','-o','addopts=','-q','-rs',
-                     '--junitxml='+str(EVIDENCE/'TESTS.xml'),'-p','no:cacheprovider'])]
-    tree = ElementTree.parse(EVIDENCE/'TESTS.xml')
-    cases = tree.findall('.//testcase')
+                     '--junitxml='+str(junit),'-p','no:cacheprovider'])]
+    try:
+        cases = ElementTree.parse(junit).findall('.//testcase')
+    except (OSError, ElementTree.ParseError):
+        cases = []
+    if not cases:
+        checks[-1].update(status='failed', error='Missing, empty or invalid pytest XML')
     skipped = [{'name':case.attrib.get('name'),'reason':case.find('skipped').attrib.get('message',''), 'detail':case.find('skipped').text}
                for case in cases if case.find('skipped') is not None]
     failed = sum(case.find('failure') is not None or case.find('error') is not None for case in cases)
     tests = {'passed':len(cases)-len(skipped)-failed,'failed':failed,
              'skipped_collection_units_or_cases':len(skipped),'skipped':skipped}
-    for path in sorted([*ROOT.glob('*.sh'),*ROOT.glob('scripts/*.sh')]):
-        checks.append(command('SHELL-'+path.stem,['bash','-n',str(path.relative_to(ROOT))]))
+    files = project_files()
+    shell = bash_path()
+    for path in files:
+        if path.suffix == '.sh' and not private_path(path):
+            relative = path.relative_to(ROOT)
+            checks.append(command('SHELL-' + '-'.join(relative.with_suffix('').parts),
+                                  [shell, '-n', relative.as_posix()]))
     structured_errors = []
     parsed_files = []
-    for path in project_files():
-        if 'history' in path.parts or path.name.startswith('RELEASE-AUDIT'):
+    for path in files:
+        if private_path(path) or 'history' in path.parts or path.name.startswith('RELEASE-AUDIT'):
             continue
         try:
             if path.suffix=='.json':json.loads(path.read_text(encoding='utf-8'))
             elif path.suffix in {'.yml','.yaml'}:yaml.safe_load(path.read_text(encoding='utf-8'))
             else:continue
             parsed_files.append(str(path.relative_to(ROOT)))
-        except (ValueError,yaml.YAMLError) as exc:
-            structured_errors.append(f'{path.relative_to(ROOT)}: {exc}')
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            structured_errors.append(f'{path.relative_to(ROOT)}: {type(exc).__name__}')
     checks.append({'name':'JSON_YAML_PARSE_ONLY','status':'failed' if structured_errors else 'passed',
                    'files':parsed_files,'errors':structured_errors,
                    'limitation':'This is not docker compose config/build or execution of SQL.'})
     unsafe = []
-    for path in project_files():
+    for path in files:
         rel = str(path.relative_to(ROOT))
-        if path.name=='.env' or path.is_symlink():unsafe.append(rel)
+        if private_path(path):
+            unsafe.append(rel)
+            continue
         if path.suffix in {'.bundle','.zip','.pyc'} or 'history' in path.parts:continue
         if path.stat().st_size<5_000_000:
             text=path.read_text(encoding='utf-8',errors='ignore')
@@ -92,7 +130,8 @@ def main() -> int:
     checks.append({'name':'REQUIRED_FILES','status':'failed' if missing else 'passed','missing':missing})
     env={'python':sys.version,'platform':platform.platform(),
          'modules':{m:importlib.util.find_spec(m) is not None for m in ['pytest','aiogram','asyncpg','yaml','httpx']},
-         'executables':{m:shutil.which(m) for m in ['docker','postgres','initdb','ruff','git','bash']}}
+         'executables':{m:shutil.which(m) for m in ['docker','postgres','initdb','ruff','git']}}
+    env['executables']['bash'] = shutil.which(shell)
     (EVIDENCE/'ENVIRONMENT.json').write_text(json.dumps(env,indent=2)+'\n')
     not_executed=[
         'Docker image build and docker compose config/runtime on target VPS.',
@@ -105,10 +144,10 @@ def main() -> int:
         not_executed.insert(0,'Actual aiogram model/authorization integration suite: missing library.')
     if not env['modules']['asyncpg'] or os.getenv('RUN_DB_TESTS')!='1':
         not_executed.insert(0,'Actual PostgreSQL/asyncpg integration: missing asyncpg or RUN_DB_TESTS is not enabled.')
-    ok=all(c['status']=='passed' for c in checks)
+    ok = not failed and all(c['status'] == 'passed' for c in checks)
     profiles=json.loads((ROOT/'data/language_profiles.json').read_text(encoding='utf-8'))
     report={'project':'BibleMessengerBot','version':(ROOT/'VERSION').read_text().strip(),
-            'generated_at_machine_clock':datetime.now(UTC).isoformat(),'release_context_date':'2026-09-22',
+            'generated_at_machine_clock':datetime.now(UTC).isoformat(),
             'status':'OFFLINE_PASS_LIVE_UNVERIFIED' if ok else 'OFFLINE_FAILED',
             'tests':tests,'checks':checks,'environment':env,
             'ui_catalogs':len(list((ROOT/'locales').glob('*.json'))),
@@ -126,13 +165,13 @@ def main() -> int:
            'Пропуски перечислены ниже и в XML/JSON; они не посчитаны как прошедшие. ' + '; '.join(x['name'] or '' for x in skipped),
            '', '## Выполненные проверки','']
     lines += [f"- {c['status'].upper()} — {c['name']}" for c in checks]
-    lines += ['', 'Полные команды, причины пропусков и результаты: RELEASE-AUDIT.json, evidence/TESTS.txt и TESTS.xml. Разбор YAML не является запуском Docker Compose. Компиляция Python не проверяет отсутствующие зависимости или SQL на сервере.',
+    lines += ['', 'Полные команды, причины пропусков и результаты: RELEASE-AUDIT.json, TESTS.txt и TESTS.xml. Разбор YAML не является запуском Docker Compose. Компиляция Python не проверяет отсутствующие зависимости или SQL на сервере.',
               '', '## Не выполнено','']+[f'- {x}' for x in not_executed]
     lines += ['', '## Фактическое наполнение', '',
               f"Каталогов UI: {report['ui_catalogs']}. Источников: 3. Профиль all-open не ограничен списком из 56 языков, но фильтрует лицензии и формат. Полностью скачанных изданий в ZIP: **0**. Готового дампа нет.",
               '', 'Установщик должен выполнить реальные интеграционные тесты, импорт и аудит на VPS. До их успешного завершения публикации не запускаются. Это дополнительная проверка на сервере, а не уже выполненная здесь работа. Гарантии отсутствия всех ошибок нет.']
     (EVIDENCE/'RELEASE-AUDIT.md').write_text('\n'.join(lines)+'\n', encoding='utf-8')
-    print(json.dumps({'status':report['status'],'tests':tests,'report':str((EVIDENCE/'RELEASE-AUDIT.json').relative_to(ROOT))},ensure_ascii=False,indent=2))
+    print(json.dumps({'status':report['status'],'tests':{key:value for key,value in tests.items() if key!='skipped'},'report':str((EVIDENCE/'RELEASE-AUDIT.json').relative_to(ROOT))},ensure_ascii=False,indent=2))
     return 0 if ok else 1
 
 if __name__=='__main__':

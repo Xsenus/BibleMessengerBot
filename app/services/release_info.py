@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 
+from app import read_version
+
 ROOT = Path(__file__).resolve().parents[2]
 BUILD_FILE = ROOT / 'BUILD-METADATA.json'
 STATUS_FILE = Path(os.getenv('BIBLE_DEPLOY_STATUS_FILE', str(ROOT / 'deploy-status' / 'status.json')))
@@ -87,11 +89,7 @@ def read_json(path: Path) -> dict | None:
 def build_info() -> dict:
     """Вернуть версию и SHA из самого образа; отсутствие метаданных не заменять Git HEAD хоста."""
     data = read_json(BUILD_FILE) or {}
-    try:
-        raw_version = (ROOT / 'VERSION').read_text(encoding='utf-8')[:80].strip()
-    except OSError:
-        raw_version = ''
-    version = raw_version if re.fullmatch(r'[0-9][A-Za-z0-9.+_-]{0,39}', raw_version) else None
+    version = read_version(ROOT)
     sha = commit(data.get('commit'))
     return {'version': version, 'commit': sha, 'built_at': moment(data.get('built_at')),
             'commit_url': f'{REPOSITORY}/commit/{sha}' if sha else None}

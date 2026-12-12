@@ -4,19 +4,17 @@ They are SKIPPED, not counted as passed, when asyncpg or RUN_DB_TESTS=1 is absen
 No Telegram request and no real Bible download is made in these tests.
 """
 from __future__ import annotations
-import asyncio
 from dataclasses import replace
 from datetime import time
 import hashlib
 import os
-from urllib.parse import urlsplit,urlunsplit
-from uuid import uuid4
 import pytest
 import pytest_asyncio
 
 asyncpg = pytest.importorskip('asyncpg',reason='Real PostgreSQL integration requires asyncpg')
 pytestmark = [pytest.mark.asyncio,pytest.mark.skipif(os.getenv('RUN_DB_TESTS')!='1',reason='Set RUN_DB_TESTS=1 against a PostgreSQL server to execute, not simulate, SQL checks')]
 
+from scripts.temporary_database import temporary_database
 from app.config import Settings
 from app.db import apply_schema, migration_files
 from app.catalog.importer import import_translation,_is_up_to_date
@@ -32,44 +30,20 @@ from app.services.errors import SendError,UserError
 from tests.test_hardening import metadata,OT,NT
 
 
-async def drop_database(admin,name,attempts=20):
-    """DROP ... WITH (FORCE), retried only on InsufficientPrivilegeError.
-
-    A role that may create databases but is not a superuser cannot terminate a backend of another
-    role or of no role. An autovacuum worker in the disposable database is such a backend; it ends
-    by itself within moments, so a short retry is enough. Any other error is raised at once.
-    """
-    for attempt in range(attempts):
-        try:
-            await admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
-            return
-        except asyncpg.InsufficientPrivilegeError:
-            if attempt==attempts-1:raise
-            await asyncio.sleep(0.25)
-
-
 @pytest_asyncio.fixture
 async def db(tmp_path):
     """Create and drop a uniquely named database; never DROP/TRUNCATE the configured app database."""
-    original=os.environ['DATABASE_URL']
-    parsed=urlsplit(original)
-    name='biblebot_test_'+uuid4().hex
-    dsn=urlunsplit(parsed._replace(path='/'+name))
-    admin=await asyncpg.connect(original,timeout=15)
-    await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
-    connection=None
-    try:
+    async with temporary_database() as dsn:
         settings=replace(Settings.from_env(require_bot_token=False),database_url=dsn,bible_profile='none')
         await apply_schema(settings)
         await apply_schema(settings)  # Additive migration replay must be a no-op.
         connection=await asyncpg.connect(dsn,timeout=15)
-        async with connection.transaction():
-            await seed_static_content(connection)
-        yield connection,settings,tmp_path
-    finally:
-        if connection is not None:await connection.close()
-        await drop_database(admin,name)
-        await admin.close()
+        try:
+            async with connection.transaction():
+                await seed_static_content(connection)
+            yield connection,settings,tmp_path
+        finally:
+            await connection.close()
 
 
 async def load_fixture(connection,tmp_path,language='eng',long=False):

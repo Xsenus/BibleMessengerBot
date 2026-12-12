@@ -8,7 +8,8 @@ from app.catalog.profiles import normalize_language_code,profile_languages
 
 def required_languages() -> set[str]:
     """Языки, без полноценных изданий которых запуск запрещён (REQUIRED_LANGUAGES, по умолчанию русский и английский)."""
-    return {normalize_language_code(x.strip()) for x in os.getenv('REQUIRED_LANGUAGES','rus,eng').split(',') if x.strip()}
+    codes = os.getenv('REQUIRED_LANGUAGES', 'rus,eng').split(',')
+    return {code for item in codes if (code := normalize_language_code(item.strip())) is not None}
 
 
 async def verify_database(connection: Any, *, profile: str = 'extended', full: bool = True) -> dict[str,Any]:

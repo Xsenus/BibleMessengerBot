@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from collections.abc import AsyncIterator
+from app import __version__
 from app.config import Settings
 from app.services.locks import lock_key
 if TYPE_CHECKING:
@@ -26,7 +27,7 @@ async def create_pool(settings: Settings) -> Any:
     if _pool is None:
         _pool = await asyncpg.create_pool(dsn=normalize_asyncpg_dsn(settings.database_url),
             min_size=1,max_size=10,command_timeout=120,
-            server_settings={'application_name':'BibleMessengerBot-1.21.2'})
+            server_settings={'application_name':f'BibleMessengerBot-{__version__}'})
     return _pool
 
 

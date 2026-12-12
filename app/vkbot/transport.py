@@ -2,30 +2,16 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import logging
 from typing import Any
 
-from PIL import Image
-
+from app.platforms.media import image_upload
 from app.services.errors import SendError, UserError
 from app.vkbot.client import VkAPIError, VkClient
 from app.vkbot.identities import external
 from app.vkbot.rate_limit import wait_send_slot
 from app.vkbot.ui import keyboard_pages, to_text
-
-
-def image_upload(data: bytes, mime: str) -> tuple[bytes, str, str]:
-    """Подготовить картинку для VK: WebP перекодируется в JPEG; допустимы PNG и JPEG. Возвращает (байты, расширение, MIME)."""
-    if mime == 'image/webp':
-        with Image.open(io.BytesIO(data)) as source:
-            buffer = io.BytesIO()
-            source.convert('RGB').save(buffer, format='JPEG', quality=95)
-            return buffer.getvalue(), 'jpg', 'image/jpeg'
-    if mime not in {'image/png', 'image/jpeg'}:
-        raise SendError('rejected')
-    return data, 'png' if mime == 'image/png' else 'jpg', mime
 
 
 LOGGER = logging.getLogger(__name__)

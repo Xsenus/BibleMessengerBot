@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 
+from app import __version__
 from app.catalog.models import DownloadedTranslation, LicenseInfo, TranslationMeta
 
 LOGGER = logging.getLogger(__name__)
@@ -86,7 +87,7 @@ class BibleNlpSource:
             timeout=httpx.Timeout(timeout_seconds, connect=30),
             follow_redirects=True,
             headers={
-                "User-Agent": "BibleMessengerBot/1.21.2 (+https://github.com/BibleNLP/ebible)",
+                "User-Agent": f"BibleMessengerBot/{__version__} (+https://github.com/BibleNLP/ebible)",
                 "Accept": "text/plain, application/json;q=0.9, */*;q=0.1",
             },
         )

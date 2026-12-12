@@ -10,9 +10,11 @@ from contextlib import asynccontextmanager
 from html import escape
 from typing import Annotated,Any
 from fastapi import Depends,FastAPI,Header,HTTPException,Request,Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse,JSONResponse,PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic,HTTPBasicCredentials
+from app import __version__
 from app.config import Settings
 from app.db import close_pool,create_pool,wait_for_database,acquire_runtime_guard
 from app.services.errors import UserError
@@ -38,7 +40,7 @@ async def lifespan(_: FastAPI):
         await close_pool()
 
 
-app = FastAPI(title='BibleMessengerBot operations',version='1.21.2',lifespan=lifespan,
+app = FastAPI(title='BibleMessengerBot operations',version=__version__,lifespan=lifespan,
               docs_url=None,redoc_url=None,openapi_url=None)
 
 
@@ -62,6 +64,14 @@ def require_key(x_admin_key: Annotated[str | None,Header()] = None) -> None:
 from app.web.api import build_router  # noqa: E402
 from app.web.api_net import build_router as build_net_router  # noqa: E402
 from app.web.api_system import build_router as build_system_router  # noqa: E402  (нужны require_key и settings, определённые выше)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, error: RequestValidationError) -> JSONResponse:
+    """Вернуть место и тип ошибки без исходного запроса, ключей, паролей и контекста валидатора."""
+    details = [{'loc': item['loc'], 'type': item['type'], 'msg': 'Invalid request value'}
+               for item in error.errors()]
+    return JSONResponse({'detail': details}, status_code=422)
+
 
 @app.exception_handler(UserError)
 async def user_error(_request: Request, error: UserError) -> JSONResponse:
@@ -110,7 +120,7 @@ if PANEL_DIR.is_dir():
 @app.get('/health')
 async def health() -> dict[str,str]:
     """Проверка «жив»: не утверждает, что корпус Библии готов."""
-    return {'status':'alive','version':'1.21.2'}
+    return {'status':'alive','version':__version__}
 
 
 @app.get('/ready')
@@ -138,7 +148,7 @@ async def operator_data() -> dict[str,Any]:
         heartbeats = await connection.fetch('SELECT service,last_seen FROM service_heartbeats')
         preparations=await connection.fetch("SELECT state,count(*) AS count FROM scheduled_readings GROUP BY state")
         prayers=await connection.fetch('SELECT id,scheduled_for,state,delivery_id FROM prayer_occurrences ORDER BY scheduled_for DESC LIMIT 100')
-    return {'version':'1.21.2','database':audit,'chats':[dict(r) for r in chats],
+    return {'version':__version__,'database':audit,'chats':[dict(r) for r in chats],
         'subscriptions':[dict(r) for r in subscriptions],'deliveries':[dict(r) for r in deliveries],
         'heartbeats':[dict(r) for r in heartbeats],'preparations':[dict(r) for r in preparations],
         'prayers':[dict(r) for r in prayers]}
@@ -178,7 +188,7 @@ async def dashboard() -> HTMLResponse:
     """HTML-страница оператора: экранированный JSON-срез без скриптов и внешних ресурсов, с жёсткой политикой безопасности."""
     data = json.dumps(await operator_data(),ensure_ascii=False,indent=2,default=str)
     return HTMLResponse('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        '<title>BibleMessengerBot · Operations</title><h1>BibleMessengerBot 1.21.2</h1>'
+        f'<title>BibleMessengerBot · Operations</title><h1>BibleMessengerBot {__version__}</h1>'
         '<p>Read-only operations. Change destination settings through /settings in Telegram.</p><pre>'+
         escape(data)+'</pre></html>',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
         'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"})

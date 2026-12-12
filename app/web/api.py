@@ -15,6 +15,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from app.services.errors import UserError
+from app.web.common import owner_id
 from app.services import accounts, announcements, chat_sources, fanout, video_watch
 
 MAX_IMAGE_REQUEST = 6 * 1024 * 1024
@@ -125,13 +126,6 @@ def build_router(auth: Callable[..., None], pool_factory: Callable[[], Awaitable
             yield conn
 
     Conn = Depends(connection)
-
-    async def owner_id(conn: Any) -> int:
-        """Внутренний ID владельца: действия панели выполняются от его имени."""
-        found = await conn.fetchval('SELECT telegram_user_id FROM telegram_users WHERE is_owner AND NOT is_blocked ORDER BY created_at LIMIT 1')
-        if found is None:
-            raise HTTPException(409, 'owner_not_set')
-        return found
 
     @router.get('/overview')
     async def overview(conn: Any = Conn) -> dict:
