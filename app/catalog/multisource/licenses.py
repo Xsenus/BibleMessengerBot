@@ -34,7 +34,7 @@ class LicenseHTML(HTMLParser):
 def parse_license_html(text: str) -> tuple[str,str,str]:
     """Определить лицензию по странице: принимаются только точная метка Public Domain или официальная ссылка Creative Commons, а не обычный текст. Запретительные условия и противоречия помечаются для ручной проверки; заметка о правах ограничивается безопасным размером. Возвращает (тип, адрес лицензии, текст прав)."""
     parser=LicenseHTML();parser.feed(text)
-    urls={url:_url_identifier(url) for url in parser.links if _url_identifier(url)}
+    urls = {url: key for url in parser.links if (key := _url_identifier(url))}
     ids=set(urls.values())
     labels={_identifier(chunk) for chunk in parser.chunks}
     ids.update(x for x in labels if x)

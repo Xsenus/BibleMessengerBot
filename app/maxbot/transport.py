@@ -2,16 +2,14 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 from typing import Any
-
-from PIL import Image
 
 from app.maxbot.client import MaxAPIError, MaxClient
 from app.maxbot.identities import external, message_external, remember_message
 from app.maxbot.rate_limit import wait_send_slot
 from app.maxbot.ui import keyboard_attachment, payment_controls
+from app.platforms.media import image_upload
 from app.services.errors import SendError, UserError
 from app.services.formatting import escape
 
@@ -32,18 +30,6 @@ async def audio_caption(connection, card, locale):
         labels.append(escape(label))
     title = '🔊 Озвучка' if locale == 'ru' else '🔊 Audio reading'
     return f'<b>{title}</b>\n' + '\n'.join(labels)
-
-
-def image_upload(data: bytes, mime: str) -> tuple[bytes, str, str]:
-    """Подготовить картинку для MAX: WebP не поддерживается, поэтому он перекодируется в JPEG (в БД оригинал не меняется); допустимы PNG и JPEG. Возвращает (байты, расширение, MIME)."""
-    if mime == 'image/webp':
-        with Image.open(io.BytesIO(data)) as source:
-            buffer = io.BytesIO()
-            source.convert('RGB').save(buffer, format='JPEG', quality=95)
-            return buffer.getvalue(), 'jpg', 'image/jpeg'
-    if mime not in {'image/png', 'image/jpeg'}:
-        raise SendError('rejected')
-    return data, 'png' if mime == 'image/png' else 'jpg', mime
 
 
 class MaxSender:

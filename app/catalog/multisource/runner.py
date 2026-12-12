@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from app import __version__
 from app.catalog.multisource.sources import ADAPTERS, language_filter_codes
 from app.catalog.multisource.store import PostgresStore, UpdateHeld
 from app.catalog.multisource.transport import Downloader, DiskLimitError, write_json
@@ -86,7 +87,7 @@ async def acquire_corpus(root: Path,options: ImportOptions,*,store: Any=None,dis
         raise ValueError('An import needs a persistence store; use --download-only explicitly')
     started=time.monotonic()
     run_id=datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid4().hex[:8]
-    report={'format_version':1,'application_version':'1.21.2','run_id':run_id,'status':'running',
+    report={'format_version':1,'application_version':__version__,'run_id':run_id,'status':'running',
         'started_at':datetime.now(UTC).isoformat(),'options':asdict(options),
         'scope':'Configured sources and explicit open licenses only; not all Bibles worldwide',
         'items':[],'sources':{},'source_errors':[]}

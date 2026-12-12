@@ -22,6 +22,11 @@ def _material() -> list[str]:
     return list(dict.fromkeys(keys))
 
 
+def configured() -> bool:
+    """Проверить наличие подходящего ключа по тем же правилам, что при шифровании."""
+    return bool(_material())
+
+
 def _fernet() -> MultiFernet:
     keys = _material()
     if not keys:

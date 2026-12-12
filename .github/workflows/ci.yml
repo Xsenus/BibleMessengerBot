@@ -53,6 +53,8 @@ jobs:
         working-directory: admin-ui
         run: npx playwright install --with-deps chromium
       - name: Panel smoke tests
+        env:
+          PANEL_PREBUILT: '1'
         run: npm test --prefix admin-ui
       - name: Package the production panel
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

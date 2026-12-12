@@ -21,6 +21,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from app import __version__
 from app.catalog.multisource.types import ImportOptions
 
 LOG = logging.getLogger(__name__)
@@ -106,7 +107,7 @@ class Downloader:
         self.owns_client = client is None
         self.client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(options.timeout, connect=30), follow_redirects=False,
-            headers={"User-Agent": "BibleMessengerBot/1.21.2", "Accept-Encoding": "identity"},
+            headers={"User-Agent": f"BibleMessengerBot/{__version__}", "Accept-Encoding": "identity"},
             limits=httpx.Limits(max_connections=4, max_keepalive_connections=4))
         self._rate_lock = asyncio.Lock()
         self._last: dict[str, float] = {}

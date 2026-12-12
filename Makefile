@@ -1,7 +1,7 @@
 .PHONY: test verify audit up down logs stats backup
 
 test:
-	python -m pytest -o addopts= -q -rs
+	python -m pytest -o addopts= -q -rs $(TESTS)
 
 verify:
 	bash verify.sh
@@ -27,17 +27,19 @@ backup:
 # --- Разработка ---------------------------------------------------------------------------
 .PHONY: dev-db dev-test lint typecheck chat selfcheck migrate-check loadtest panel monitoring rolling-update
 
-dev-db:  ## поднять локальную базу для тестов (docker)
-	docker run -d --rm --name biblebot-dev-db -e POSTGRES_PASSWORD=x -e POSTGRES_USER=biblebot_ci -e POSTGRES_DB=biblebot_ci -p 5432:5432 postgres:16-alpine
+dev-db:  ## только по прямому запросу отдельного сервера, вне обычной разработки
+	@test "$$ALLOW_DB_CONTAINER" = 1 && test -n "$$POSTGRES_PASSWORD" || { echo "Separate database container requires explicit opt-in and POSTGRES_PASSWORD"; exit 1; }
+	docker run -d --rm --name biblebot-dev-db -e POSTGRES_PASSWORD -e POSTGRES_USER=biblebot_ci -e POSTGRES_DB=biblebot_ci -p 127.0.0.1:5432:5432 postgres:16-alpine
 
-dev-test:  ## тесты с базой (нужен dev-db)
-	RUN_DB_TESTS=1 DATABASE_URL=postgresql://biblebot_ci:x@localhost:5432/biblebot_ci python -m pytest -q
+dev-test:  ## существующий тестовый сервер, без запуска контейнеров
+	@test -n "$$TEST_DATABASE_URL" || { echo "Set TEST_DATABASE_URL for an existing test server"; exit 1; }
+	@DATABASE_URL="$$TEST_DATABASE_URL" RUN_DB_TESTS=1 python -m pytest -o addopts= -q -rs $(TESTS)
 
 lint:
-	ruff check app tests scripts
+	ruff check .
 
 typecheck:
-	mypy app
+	mypy
 
 chat:  ## имитатор чата: make chat ARGS='"/read Ин 3:16" /bookmarks'
 	python scripts/chat_sim.py $(ARGS)
@@ -49,7 +51,7 @@ migrate-check:  ## какие миграции ожидают (ничего не
 	docker compose run --rm --no-deps bootstrap python -m app.cli migrate --check
 
 loadtest:  ## замер пакетной рассылки на временной базе
-	python scripts/loadtest_fanout.py
+	python -m scripts.loadtest_fanout
 
 panel:  ## собрать веб-панель
 	cd admin-ui && npm ci && npm run build

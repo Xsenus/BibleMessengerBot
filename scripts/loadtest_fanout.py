@@ -1,45 +1,35 @@
 """Замер скорости рассылки: сколько чатов в секунду ставится в очередь доставки.
 
-Скрипт сам создаёт временную базу (рядом с указанной в DATABASE_URL), применяет схему и удаляет базу по окончании — ваши данные
+Скрипт сам создаёт временную базу (рядом с TEST_DATABASE_URL или DATABASE_URL), применяет схему и удаляет базу по окончании — ваши данные
 не затрагиваются.
 
-    DATABASE_URL=postgresql://... python -m scripts.loadtest_fanout 5000
+    python -m scripts.loadtest_fanout 5000
 """
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 import time
 from dataclasses import replace
-from urllib.parse import urlsplit, urlunsplit
-from uuid import uuid4
-
 import asyncpg
 
 from app.config import Settings
 from app.db import apply_schema
 from app.services import fanout
+from scripts.temporary_database import temporary_database
 
 BASE = 9_000_000_000_000
 
 
 async def main(count: int) -> None:
-    original = os.environ['DATABASE_URL']
-    name = 'biblebot_load_' + uuid4().hex[:12]
-    dsn = urlunsplit(urlsplit(original)._replace(path='/' + name))
-    admin = await asyncpg.connect(original)
-    await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
-    connection = None
-    try:
+    """Запустить замер в отдельной временной базе и закрыть соединение перед удалением."""
+    async with temporary_database('load') as dsn:
         await apply_schema(replace(Settings.from_env(require_bot_token=False), database_url=dsn, bible_profile='none'))
         connection = await asyncpg.connect(dsn)
-        await measure(connection, count)
-    finally:
-        if connection is not None:
+        try:
+            await measure(connection, count)
+        finally:
             await connection.close()
-        await admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
-        await admin.close()
 
 
 async def measure(connection: asyncpg.Connection, count: int) -> None:

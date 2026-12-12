@@ -177,3 +177,23 @@ async def test_to_voice_produces_ogg_opus_when_ffmpeg_is_available():
     from app.vkbot.transport import to_voice
     ogg = await to_voice(mp3)
     assert ogg[:4] == b'OggS' and b'OpusHead' in ogg[:200]
+
+
+def test_platform_image_conversion_keeps_original_and_rejects_unknown_types():
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.maxbot.transport import image_upload as max_image
+    from app.vkbot.transport import image_upload as vk_image
+
+    source = BytesIO()
+    Image.new('RGBA', (16, 8), 'red').save(source, format='WEBP')
+    for prepare in (max_image, vk_image):
+        jpeg, suffix, mime = prepare(source.getvalue(), 'image/webp')
+        assert (suffix, mime) == ('jpg', 'image/jpeg')
+        with Image.open(BytesIO(jpeg)) as result:
+            assert (result.format, result.size) == ('JPEG', (16, 8))
+        assert prepare(jpeg, mime) == (jpeg, suffix, mime)
+        with pytest.raises(SendError):
+            prepare(jpeg, 'text/plain')

@@ -103,7 +103,7 @@ async def selection(connection, edition, chat_id: int, day: date, slot: str):
             if existing:
                 result = existing
                 continue
-            blocked = set()
+            blocked: set[tuple[str, int, int]] = set()
             for past in await connection.fetch(
                 """SELECT book_code,chapter,verse,verse_text AS text,reading_snapshot FROM daily_verse_selections
                 WHERE telegram_chat_id=$1 AND translation_id=$2 AND local_date BETWEEN $3 AND $4""",
@@ -125,24 +125,29 @@ async def selection(connection, edition, chat_id: int, day: date, slot: str):
             if daily:
                 blocked.update(coordinates(r) for r in daily["reading_rows"])
             theme = theme_for(day, current)
-            # Pick from actual text, not canonical-coordinate thematic mappings.
-            candidates = await connection.fetch(
-                """SELECT book_code,chapter,verse,verse_end,text FROM verses
-                WHERE translation_id=$1 AND text<>'' AND NOT is_range_continuation
-                AND char_length(text) BETWEEN 35 AND 450
-                AND EXISTS(SELECT 1 FROM unnest($2::text[]) k WHERE search_text LIKE '%'||k||'%')
-                ORDER BY book_code,chapter,verse LIMIT 2000""",
-                edition["id"],
-                theme["keywords"],
-            )
             seed = f"devotional-v1:{chat_id}:{edition['id']}:{day.isoformat()}:{day.weekday()}:{current}"
-            if readings.curated(edition):
+            curated = readings.curated(edition)
+            if curated:
                 reviewed = await readings.units(connection, edition)
-                keywords = [word.casefold().replace('ё','е') for word in theme['keywords']]
-                matched = [r for r in reviewed if any(word in ' '.join(v['text'] for v in r['reading_rows']).casefold().replace('ё','е') for word in keywords)]
+                keywords = [word.casefold().replace('ё', 'е') for word in theme['keywords']]
+                matched = []
+                for unit in reviewed:
+                    text = ' '.join(v['text'] for v in unit['reading_rows']).casefold().replace('ё', 'е')
+                    if any(word in text for word in keywords):
+                        matched.append(unit)
                 candidates = matched or reviewed
+            else:
+                candidates = await connection.fetch(
+                    """SELECT book_code,chapter,verse,verse_end,text FROM verses
+                    WHERE translation_id=$1 AND text<>'' AND NOT is_range_continuation
+                    AND char_length(text) BETWEEN 35 AND 450
+                    AND EXISTS(SELECT 1 FROM unnest($2::text[]) k WHERE search_text LIKE '%'||k||'%')
+                    ORDER BY book_code,chapter,verse LIMIT 2000""",
+                    edition["id"],
+                    theme["keywords"],
+                )
             available = thematic_candidates(candidates, blocked)
-            if readings.curated(edition):
+            if curated:
                 available = [r for r in available if not any(coordinates(v) in blocked for v in r['reading_rows'])]
                 if not available:
                     available = [r for r in reviewed if not any(coordinates(v) in blocked for v in r['reading_rows'])]
@@ -169,7 +174,7 @@ async def selection(connection, edition, chat_id: int, day: date, slot: str):
                     row = candidate
                     reading = complete_reading
                     break
-            if row is None:
+            if row is None or reading is None:
                 raise ValueError("No complete devotional reading available")
             variant = VARIANTS[
                 int.from_bytes(hashlib.sha256(seed.encode()).digest()[:2], "big") % len(VARIANTS)

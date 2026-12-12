@@ -216,3 +216,25 @@ def test_new_provider_secrets_are_redacted(monkeypatch):
         secret = "private-value-" + key
         monkeypatch.setenv(key, secret)
         assert secret not in redact("provider error " + secret)
+
+
+async def test_curated_selection_does_not_scan_unrelated_verses(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import AsyncMock, Mock
+
+    connection = AsyncMock()
+    connection.transaction = Mock(return_value=nullcontext())
+    connection.fetchrow.side_effect = [None, {'id': 7}]
+    connection.fetch.return_value = []
+    unit = dict(book_code='PSA', chapter=1, verse=1, text='synthetic')
+    readings = devotionals.readings
+    monkeypatch.setattr(readings, 'daily', AsyncMock(return_value=None))
+    monkeypatch.setattr(readings, 'units', AsyncMock(return_value=[dict(unit, reading_rows=[unit])]))
+    edition = dict(readings.catalog(), id=1)
+
+    result = await devotionals.selection(connection, edition, 101, date(2026, 1, 1), 'morning_verse')
+
+    assert result == {'id': 7}
+    assert connection.fetch.await_count == 1
+    assert 'daily_verse_selections' in connection.fetch.await_args.args[0]
+    assert connection.fetchrow.await_args.args[5:9] == ('PSA', 1, 1, 'synthetic')

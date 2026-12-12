@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.services import artwork, features, illustrations, free_image_providers, image_router, secrets_box
 from app.services.image_providers import MODELS, GenerationError, Provider
+from app.web.common import need_secrets, owner_id
 from app.worker.delivery import resolve_uncertain
 
 TEST_PROMPT = 'A quiet shepherd with sheep on a green hill at sunrise, soft watercolor, warm light, no text'
@@ -98,20 +99,6 @@ def build_router(auth: Callable[..., None], pool_factory: Callable[[], Awaitable
 
     Conn = Depends(connection)
 
-    async def owner_id(conn: Any) -> int:
-        """Внутренний ID владельца: от его имени выполняются записи в журнал оператора."""
-        found = await conn.fetchval('SELECT telegram_user_id FROM telegram_users WHERE is_owner AND NOT is_blocked ORDER BY created_at LIMIT 1')
-        if found is None:
-            raise HTTPException(409, 'owner_not_set')
-        return found
-
-    def need_secrets() -> None:
-        """Ключи хранятся зашифрованными: без SECRETS_KEY/ADMIN_API_KEY сохранить их нельзя."""
-        try:
-            secrets_box.encrypt('probe')
-        except RuntimeError:
-            raise HTTPException(409, 'secrets_key_missing') from None
-
     # --- Генераторы картинок ----------------------------------------------------------------------
     @router.get('/image-providers')
     async def image_providers(conn: Any = Conn) -> dict:
@@ -146,7 +133,7 @@ def build_router(auth: Callable[..., None], pool_factory: Callable[[], Awaitable
         jobs = {state: queue['history'].get(state, 0) + queue['current'].get(state, 0)
                 for state in queue['history'].keys() | queue['current'].keys()}
         return dict(mode=art.provider, monthly_budget_usd=str(art.monthly_usd), builtin=builtin, custom=custom, jobs=jobs,
-                    templates=free_image_providers.TEMPLATES, secrets_ready=_secrets_ready(), secrets_dedicated=bool(os.getenv('SECRETS_KEY', '').strip()),
+                    templates=free_image_providers.TEMPLATES, secrets_ready=secrets_box.configured(), secrets_dedicated=bool(os.getenv('SECRETS_KEY', '').strip()),
                     planner_ready=await _planner_ready() if openai is None or any(c['is_enabled'] for c in custom) else None,
                     openai_readiness=openai, queue=queue)
 
@@ -221,14 +208,6 @@ def build_router(auth: Callable[..., None], pool_factory: Callable[[], Awaitable
             async with httpx.AsyncClient(timeout=2, follow_redirects=False) as http:
                 return (await http.get(f'http://{url.hostname}:{url.port or 80}/health')).status_code == 200
         except httpx.HTTPError:
-            return False
-
-    def _secrets_ready() -> bool:
-        """Можно ли сохранять ключи (есть ключ шифрования)."""
-        try:
-            secrets_box.encrypt('probe')
-            return True
-        except RuntimeError:
             return False
 
     @router.post('/image-providers', status_code=201)
